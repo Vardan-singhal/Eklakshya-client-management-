@@ -1,0 +1,61 @@
+@media (max-width: 1400px) {
+  .g-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .g-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 1200px) {
+  .global-search { width: 210px; }
+  .g-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 991.98px) {
+  .sidebar {
+    transform: translateX(-100%);
+    box-shadow: var(--shadow-lg);
+    width: var(--sidebar-w);
+  }
+  .sidebar.mobile-open { transform: translateX(0); }
+  .sidebar.is-collapsed { width: var(--sidebar-w); }
+  .sidebar.is-collapsed .brand-text,
+  .sidebar.is-collapsed .nav-label,
+  .sidebar.is-collapsed .nav-count { display: block; }
+  .sidebar.is-collapsed .nav-item { justify-content: flex-start; padding: 9px 11px; }
+  .sidebar.is-collapsed .sidebar-brand { justify-content: flex-start; padding: 19px 18px; }
+
+  .main-area,
+  .main-area.is-collapsed { margin-left: 0; }
+
+  .topbar { padding: 0 16px; gap: 10px; }
+  .topbar-date { display: none; }
+  .global-search { display: none; }
+  .page-wrap { padding: 16px 16px 56px; }
+  .g-3, .g-2-1, .g-1-2, .g-3-2 { grid-template-columns: minmax(0, 1fr); }
+  .g-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .form-grid.cols-3, .form-grid.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 767.98px) {
+  body { font-size: 13.5px; }
+  .g-2, .g-4, .g-6 { grid-template-columns: minmax(0, 1fr); }
+  .g-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .form-grid.cols-2, .form-grid.cols-3, .form-grid.cols-4 { grid-template-columns: minmax(0, 1fr); }
+  .form-grid .span-2 { grid-column: span 1; }
+  .dl-grid, .dl-grid.cols-2 { grid-template-columns: minmax(0, 1fr); }
+  .page-head { flex-direction: column; align-items: stretch; }
+  .page-head-actions .btn { flex: 1 1 auto; }
+  .stat-value { font-size: 20px; }
+  .modal-backdrop-custom { padding: 16px 10px; }
+  .modal-body { max-height: calc(100vh - 180px); padding: 16px; }
+  .table-toolbar { padding: 10px 12px; }
+  .toolbar-search { max-width: none; width: 100%; }
+  .bm-panel-body { padding: 14px; }
+  .detail-hero { padding: 16px; }
+  .filter-bar { padding: 10px; }
+}
+
+@media (max-width: 479.98px) {
+  .g-5 { grid-template-columns: minmax(0, 1fr); }
+  .stat-card { padding: 14px; }
+  .page-title { font-size: 18px; }
+}
