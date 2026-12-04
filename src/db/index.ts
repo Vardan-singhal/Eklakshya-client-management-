@@ -1,5 +1,5 @@
-import { MongoClient } from 'mongodb';
-import { getServers, setServers } from 'node:dns';
+import type { MongoClient } from 'mongodb';
+import { connectMongo } from './connect.mjs';
 
 type Connection = { uri: string; promise: Promise<MongoClient> };
 const state = globalThis as typeof globalThis & { __eklakshyaMongo?: Connection };
@@ -9,18 +9,11 @@ export async function getClient() {
   const uri = process.env.MONGODB_URI?.trim();
   if (!uri) throw new Error('Set MONGODB_URI in .env to connect to MongoDB.');
   if (!state.__eklakshyaMongo || state.__eklakshyaMongo.uri !== uri) {
-    const dnsServers = process.env.MONGODB_DNS_SERVERS?.split(',').map((server) => server.trim()).filter(Boolean);
-    if (dnsServers?.length && dnsServers.join(',') !== getServers().join(',')) {
-      // Applies to this Node process only; leaves the computer's DNS unchanged.
-      setServers(dnsServers);
-    }
     const previous = state.__eklakshyaMongo;
-    const client = new MongoClient(uri, { serverSelectionTimeoutMS: 10000 });
-    const connection = { uri, promise: client.connect() };
+    const connection = { uri, promise: connectMongo(uri) };
     state.__eklakshyaMongo = connection;
     connection.promise.catch(() => {
       if (state.__eklakshyaMongo === connection) state.__eklakshyaMongo = undefined;
-      void client.close();
     });
     if (previous) void previous.promise.then((old) => old.close()).catch(() => {});
   }
@@ -47,6 +40,11 @@ export async function getDb() {
           db.collection('sessions').createIndex({ user_id: 1 }),
           db.collection('records').createIndex({ user_id: 1, collection: 1, record_id: 1 }, { unique: true }),
           db.collection('user_settings').createIndex({ user_id: 1 }, { unique: true }),
+          db.collection('quotations').createIndex({ quotationNumber: 1 }, { unique: true }),
+          db.collection('quotations').createIndex({ user_id: 1, requestKey: 1 }, { unique: true, partialFilterExpression: { requestKey: { $type: 'string' } } }),
+          db.collection('quotations').createIndex({ user_id: 1, createdAt: -1 }),
+          ...['quotation_revisions', 'quotation_files', 'quotation_events', 'quotation_email_jobs'].map((collection) =>
+            db.collection(collection).createIndex({ user_id: 1, quotationId: 1, revision: -1 })),
         ]);
       })(),
     };

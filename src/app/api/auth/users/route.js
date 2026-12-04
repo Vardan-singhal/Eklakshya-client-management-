@@ -60,6 +60,9 @@ export async function DELETE(request) {
     await db.collection('sessions').deleteMany({ user_id: id }, { session });
     await db.collection('records').deleteMany({ user_id: id }, { session });
     await db.collection('user_settings').deleteMany({ user_id: id }, { session });
+    for (const collection of ['quotations', 'quotation_revisions', 'quotation_files', 'quotation_events', 'quotation_email_jobs']) {
+      await db.collection(collection).deleteMany({ user_id: id }, { session });
+    }
     await db.collection('users').deleteOne({ _id: id }, { session });
   });
   return Response.json({ ok: true });

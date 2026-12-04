@@ -5,6 +5,7 @@ import '../styles/components.css';
 import '../styles/responsive.css';
 import '../styles/auth.css';
 import '../styles/dashboard.css';
+import '../styles/quotations.css';
 
 export const metadata = {
   title: 'Eklakshya Business Manager',

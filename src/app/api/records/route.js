@@ -52,6 +52,9 @@ export async function POST(request) {
       return Response.json({ error: 'Invalid record payload.' }, { status: 400 });
     }
     const db = await getDb();
+    if (collection === 'quotations' && (record.managedQuotation || await db.collection('quotations').findOne({ _id: String(record.id), user_id: user.id }))) {
+      return Response.json({ error: 'Use the quotation module to change this quotation.' }, { status: 409 });
+    }
     await db.collection('records').updateOne(
       { user_id: user.id, collection, record_id: String(record.id) },
       { $set: { data: record, updated_at: new Date() } }, { upsert: true },
@@ -75,6 +78,9 @@ export async function PATCH(request) {
       return Response.json({ error: 'Invalid update payload.' }, { status: 400 });
     }
     const db = await getDb();
+    if (collection === 'quotations' && (patch.managedQuotation || await db.collection('quotations').findOne({ _id: String(id), user_id: user.id }))) {
+      return Response.json({ error: 'Use the quotation module to change this quotation.' }, { status: 409 });
+    }
     // Literal values prevent imported JSON from becoming MongoDB expressions.
     await db.collection('records').updateOne(
       { user_id: user.id, collection, record_id: String(id) },
@@ -105,6 +111,9 @@ export async function DELETE(request) {
       return Response.json({ error: 'Nothing to delete.' }, { status: 400 });
     }
     const db = await getDb();
+    if (collection === 'quotations' && await db.collection('quotations').findOne({ _id: { $in: ids.map(String) }, user_id: user.id })) {
+      return Response.json({ error: 'Use the quotation module to delete this quotation.' }, { status: 409 });
+    }
     await db.collection('records').deleteMany({ user_id: user.id, collection, record_id: { $in: ids.map(String) } });
     return Response.json({ ok: true });
   } catch (error) {

@@ -14,6 +14,8 @@ import ProjectDetail from '../screens/ProjectDetail';
 import Payments from '../screens/Payments';
 import Domains from '../screens/Domains';
 import Quotations from '../screens/Quotations';
+import QuotationEditor from '../screens/QuotationEditor';
+import QuotationPreview from '../screens/QuotationPreview';
 import Invoices from '../screens/Invoices';
 import Maintenance from '../screens/Maintenance';
 import Expenses from '../screens/Expenses';
@@ -48,6 +50,9 @@ function Workspace() {
           <Route path="/payments" element={<Payments />} />
           <Route path="/domains" element={<Domains />} />
           <Route path="/quotations" element={<Quotations />} />
+          <Route path="/quotations/new" element={<QuotationEditor />} />
+          <Route path="/quotations/:id/edit" element={<QuotationEditor />} />
+          <Route path="/quotations/:id" element={<QuotationPreview />} />
           <Route path="/invoices" element={<Invoices />} />
           <Route path="/maintenance" element={<Maintenance />} />
           <Route path="/expenses" element={<Expenses />} />

@@ -1,249 +1,350 @@
 'use client';
-
-import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { FaFileInvoiceDollar, FaPen, FaPlus, FaPrint, FaTrash } from 'react-icons/fa';
-import { useStore } from '../context/StoreContext';
-import { useUi } from '../context/UiContext';
-import DataTable from '../components/ui/DataTable';
-import { PageHeader, StatCard } from '../components/ui/Card';
-import { Modal } from '../components/ui/Modal';
-import { SelectInput } from '../components/ui/Form';
+import { useEffect, useRef, useState } from 'react';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { FaFileInvoiceDollar, FaPlus } from 'react-icons/fa';
+import { PageHeader, StatCard, EmptyState } from '../components/ui/Card';
 import Badge from '../components/ui/Badge';
-import QuotationForm from '../components/forms/QuotationForm';
-import { buildQuotationHtml, printDocument } from '../lib/pdf';
-import { clientLabel, documentTotals } from '../services/selectors';
-import { downloadCSV, formatCurrency, formatDate } from '../lib/format';
-import { QUOTATION_STATUSES } from '../lib/constants';
+import { useUi } from '../context/UiContext';
+import { useStore } from '../context/StoreContext';
+import { quotationApi, quotationFile, saveFile } from '../lib/quotations/api.mjs';
+import { QUOTATION_TYPES, STATUSES, money, quotationLabel } from '../lib/quotations/model.mjs';
 
 export default function Quotations() {
-  const { data, settings, create, update, remove } = useStore();
-  const { toast, confirm } = useUi();
-  const [params, setParams] = useSearchParams();
-
-  const [formOpen, setFormOpen] = useState(false);
-  const [editing, setEditing] = useState(null);
-  const [statusFilter, setStatusFilter] = useState('All');
-  const [clientFilter, setClientFilter] = useState('All');
-
+  const navigate = useNavigate(),
+    [params] = useSearchParams(),
+    { toast, confirm } = useUi(),
+    { reload, settings } = useStore();
+  const [filters, setFilters] = useState({
+    search: '',
+    type: '',
+    service: '',
+    status: '',
+    from: '',
+    to: '',
+    sort: 'date',
+    direction: 'desc',
+    page: 1,
+  });
+  const [result, setResult] = useState(null),
+    [error, setError] = useState(''),
+    [loading, setLoading] = useState(true),
+    [busy, setBusy] = useState(false),
+    [tick, setTick] = useState(0);
+  const lock = useRef(false);
   useEffect(() => {
-    if (params.get('new')) {
-      setEditing(null);
-      setFormOpen(true);
-      params.delete('new');
-      setParams(params, { replace: true });
+    let active = true;
+    const timer = setTimeout(() => {
+      setLoading(true);
+      quotationApi(`?${new URLSearchParams(filters)}`)
+        .then((data) => {
+          if (active) {
+            setResult(data);
+            setError('');
+          }
+        })
+        .catch((e) => {
+          if (active) setError(e.message);
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    }, 150);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [filters, tick]);
+  const filter = (patch) => setFilters((prev) => ({ ...prev, ...patch, page: 1 }));
+  const action = async (q, name) => {
+    if (lock.current) return;
+    if (
+      name === 'delete' &&
+      !(await confirm({
+        title: 'Delete quotation?',
+        message: `${q.quotationNumber} and all its PDF revisions will be permanently deleted.`,
+        confirmText: 'Delete',
+      }))
+    )
+      return;
+    lock.current = true;
+    setBusy(true);
+    try {
+      if (name === 'download') saveFile(await quotationFile(q));
+      else if (name === 'duplicate') {
+        const response = await quotationApi(`/${q.id}/duplicate`, {
+          method: 'POST',
+          headers: { 'Idempotency-Key': crypto.randomUUID() },
+          body: '{}',
+        });
+        reload();
+        navigate(`/quotations/${response.quotation.id}/edit`);
+      } else {
+        await quotationApi(`/${q.id}`, { method: 'DELETE' });
+        reload();
+        setTick((n) => n + 1);
+        toast('success', 'Quotation deleted', q.quotationNumber);
+      }
+    } catch (e) {
+      toast('error', 'Quotation action failed', e.message);
+    } finally {
+      lock.current = false;
+      setBusy(false);
     }
-  }, [params, setParams]);
-
-  const rows = useMemo(
-    () =>
-      data.quotations.map((q) => {
-        const totals = documentTotals(q.items || []);
-        const client = data.clients.find((c) => c.id === q.clientId);
-        const project = data.projects.find((p) => p.id === q.projectId);
-        return { ...q, totals, clientName: clientLabel(client), projectName: project?.name || '—' };
-      }),
-    [data.quotations, data.clients, data.projects],
-  );
-
-  const filtered = rows.filter(
-    (q) => (statusFilter === 'All' || q.status === statusFilter) && (clientFilter === 'All' || q.clientId === clientFilter),
-  );
-
-  const stats = useMemo(() => {
-    const value = rows.reduce((acc, q) => acc + q.totals.grandTotal, 0);
-    const accepted = rows.filter((q) => q.status === 'Accepted').reduce((acc, q) => acc + q.totals.grandTotal, 0);
-    const pending = rows.filter((q) => q.status === 'Sent').reduce((acc, q) => acc + q.totals.grandTotal, 0);
-    const winRate = value ? Math.round((accepted / value) * 100) : 0;
-    return { count: rows.length, value, accepted, pending, winRate };
-  }, [rows]);
-
-  const handleSubmit = (values) => {
-    if (editing) {
-      const totals = documentTotals(values.items);
-      const revisionEntry = {
-        revision: (editing.revision || 1) + 1,
-        date: values.issueDate,
-        total: totals.grandTotal,
-        status: values.status,
-        note: values.notes || 'Updated quotation',
-      };
-      update('quotations', editing.id, {
-        ...values,
-        revision: (editing.revision || 1) + 1,
-        revisions: [...(editing.revisions || []), revisionEntry],
-      });
-      toast('success', 'Quotation updated', `${editing.quotationId} saved as revision ${editing.revision + 1}.`);
-    } else {
-      const created = create('quotations', values, {
-        activityTitle: 'Quotation created',
-        activityDescription: `${values.quotationId || 'Quotation'} prepared for ${values.clientId}.`,
-      });
-      toast('success', 'Quotation created', created.id);
-    }
-    setFormOpen(false);
-    setEditing(null);
   };
-
-  const handleDelete = async (q) => {
-    const ok = await confirm({ title: 'Delete quotation?', message: `${q.quotationId} will be permanently removed.`, confirmText: 'Delete' });
-    if (!ok) return;
-    remove('quotations', q.id);
-    toast('info', 'Quotation deleted', q.quotationId);
-  };
-
-  const downloadPDF = (q) => {
-    const client = data.clients.find((c) => c.id === q.clientId);
-    const project = data.projects.find((p) => p.id === q.projectId);
-    const ok = printDocument({
-      title: `Quotation ${q.quotationId}`,
-      body: buildQuotationHtml({ quotation: q, client, project, totals: q.totals, settings }),
-    });
-    if (!ok) toast('error', 'Unable to open document', 'Allow pop-ups to download the quotation PDF.');
-  };
-
-  const exportCSV = () => {
-    downloadCSV(
-      `quotations-${new Date().toISOString().slice(0, 10)}.csv`,
-      [
-        { label: 'Quotation ID', value: (r) => r.quotationId || r.id },
-        { label: 'Client', value: (r) => r.clientName },
-        { label: 'Project', value: (r) => r.projectName },
-        { label: 'Issue Date', value: (r) => r.issueDate },
-        { label: 'Validity Date', value: (r) => r.validityDate },
-        { label: 'Subtotal', value: (r) => r.totals.subtotal },
-        { label: 'Tax', value: (r) => r.totals.taxTotal },
-        { label: 'Grand Total', value: (r) => r.totals.grandTotal },
-        { label: 'Status', value: (r) => r.status },
-        { label: 'Revision', value: (r) => r.revision },
-        { label: 'Payment Terms', value: (r) => r.paymentTerms },
-      ],
-      filtered,
-    );
-    toast('success', 'Export ready', 'Quotations exported to CSV.');
-  };
-
-  const columns = [
-    { key: 'quotationId', header: 'Quotation #', className: 'id-cell', width: 130 },
-    { key: 'clientName', header: 'Client' },
-    { key: 'projectName', header: 'Project' },
-    { key: 'issueDate', header: 'Issued', nowrap: true, render: (row) => formatDate(row.issueDate) },
-    { key: 'validityDate', header: 'Valid till', nowrap: true, render: (row) => formatDate(row.validityDate) },
-    { key: 'totals.grandTotal', header: 'Total', align: 'right', className: 'cell-num', render: (row) => formatCurrency(row.totals.grandTotal) },
-    { key: 'status', header: 'Status', render: (row) => <Badge status={row.status} /> },
-    { key: 'revision', header: 'Rev', align: 'right', className: 'cell-num' },
-  ];
-
+  if (params.get('new')) return <Navigate to="/quotations/new" replace />;
   return (
     <>
       <PageHeader
         title="Quotations"
-        subtitle="Pricing proposals with revisions, validity and branded PDF output"
-        breadcrumb={
-          <>
-            <span>Eklakshya Business Manager</span>
-            <span>/</span>
-            <span>Quotations</span>
-          </>
-        }
+        subtitle="Client proposals, versioned PDFs and sharing history"
         actions={
-          <>
-            <button type="button" className="btn btn-outline-soft" onClick={exportCSV}>
-              Export CSV
-            </button>
-            <button type="button" className="btn btn-gold" onClick={() => { setEditing(null); setFormOpen(true); }}>
-              <FaPlus /> New Quotation
-            </button>
-          </>
+          <Link className="btn btn-gold" to="/quotations/new">
+            <FaPlus /> Add Quotation
+          </Link>
         }
       />
-
-      <div className="grid-cards g-4 mb-3">
-        <StatCard label="Quotations" value={stats.count} icon={<FaFileInvoiceDollar />} />
-        <StatCard label="Quoted Value" value={formatCurrency(stats.value)} icon={<FaFileInvoiceDollar />} tone="info" />
-        <StatCard label="Accepted Value" value={formatCurrency(stats.accepted)} foot={`${stats.winRate}% of quoted value`} icon={<FaFileInvoiceDollar />} tone="success" />
-        <StatCard label="Awaiting Response" value={formatCurrency(stats.pending)} icon={<FaFileInvoiceDollar />} tone="warning" />
-      </div>
-
-      <div className="filter-bar">
-        <FaFileInvoiceDollar style={{ color: 'var(--gold-hover)' }} />
-        <div style={{ minWidth: 170 }}>
-          <SelectInput
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            options={[{ value: 'All', label: 'All statuses' }, ...QUOTATION_STATUSES.map((s) => ({ value: s, label: s }))]}
+      <div className="quotation-stats">
+        {['Total', ...STATUSES].map((status) => (
+          <StatCard
+            key={status}
+            label={status === 'Total' ? 'Total Quotations' : status}
+            value={result?.counts?.[status] ?? '—'}
+            icon={<FaFileInvoiceDollar />}
+            tone={
+              status === 'Accepted'
+                ? 'success'
+                : status === 'Rejected'
+                  ? 'danger'
+                  : status === 'Expired'
+                    ? 'muted'
+                    : 'gold'
+            }
+            onClick={() => filter({ status: status === 'Total' ? '' : status })}
           />
-        </div>
-        <div style={{ minWidth: 200 }}>
-          <SelectInput
-            value={clientFilter}
-            onChange={(e) => setClientFilter(e.target.value)}
-            options={[{ value: 'All', label: 'All clients' }, ...data.clients.map((c) => ({ value: c.id, label: c.company || c.name }))]}
-          />
-        </div>
+        ))}
       </div>
-
-      <DataTable
-        columns={columns}
-        rows={filtered}
-        searchText={(row) => `${row.quotationId} ${row.clientName} ${row.projectName} ${row.status}`}
-        searchPlaceholder="Search quotations…"
-        pageSize={10}
-        initialSort={{ key: 'issueDate', dir: 'desc' }}
-        onExport={exportCSV}
-        actions={(row) => (
-          <>
-            <button type="button" className="btn btn-sm btn-icon btn-quiet" title="Download PDF" onClick={() => downloadPDF(row)}>
-              <FaPrint />
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-icon btn-quiet"
-              title="Edit quotation"
-              onClick={() => {
-                setEditing(row);
-                setFormOpen(true);
+      <section className="bm-panel">
+        <div className="quotation-filters">
+          <label>
+            Search quotations
+            <input
+              className="bm-input"
+              value={filters.search}
+              onChange={(e) => filter({ search: e.target.value })}
+              placeholder="Number, client or company"
+            />
+          </label>
+          <label>
+            Quotation type
+            <select
+              className="bm-select"
+              value={filters.type}
+              onChange={(e) => filter({ type: e.target.value })}
+            >
+              <option value="">All types</option>
+              {Object.entries(QUOTATION_TYPES).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Service
+            <select
+              className="bm-select"
+              value={filters.service}
+              onChange={(e) => filter({ service: e.target.value })}
+            >
+              <option value="">All services</option>
+              {(settings.serviceCategories || []).map((service) => (
+                <option key={service} value={service}>
+                  {service}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Status
+            <select
+              className="bm-select"
+              value={filters.status}
+              onChange={(e) => filter({ status: e.target.value })}
+            >
+              <option value="">All statuses</option>
+              {STATUSES.map((status) => (
+                <option key={status}>{status}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            From
+            <input
+              className="bm-input"
+              type="date"
+              value={filters.from}
+              onChange={(e) => filter({ from: e.target.value })}
+            />
+          </label>
+          <label>
+            To
+            <input
+              className="bm-input"
+              type="date"
+              min={filters.from}
+              value={filters.to}
+              onChange={(e) => filter({ to: e.target.value })}
+            />
+          </label>
+          <label>
+            Sort
+            <select
+              className="bm-select"
+              value={`${filters.sort}:${filters.direction}`}
+              onChange={(e) => {
+                const [sort, direction] = e.target.value.split(':');
+                filter({ sort, direction });
               }}
             >
-              <FaPen />
+              <option value="date:desc">Newest date</option>
+              <option value="date:asc">Oldest date</option>
+              <option value="amount:desc">Highest amount</option>
+              <option value="amount:asc">Lowest amount</option>
+            </select>
+          </label>
+        </div>
+        {error && (
+          <div className="alert alert-danger m-3" role="alert">
+            {error}
+            <button className="btn btn-sm btn-outline-soft ms-3" onClick={() => setTick((v) => v + 1)}>
+              Retry
             </button>
-            <button type="button" className="btn btn-sm btn-icon btn-quiet" title="Delete quotation" onClick={() => handleDelete(row)}>
-              <FaTrash style={{ color: 'var(--danger)' }} />
-            </button>
-          </>
+          </div>
         )}
-        emptyState={{
-          icon: <FaFileInvoiceDollar />,
-          title: 'No quotations yet',
-          message: 'Create a quotation with itemised pricing to send to a client.',
-          action: (
-            <button type="button" className="btn btn-gold" onClick={() => setFormOpen(true)}>
-              <FaPlus /> New Quotation
-            </button>
-          ),
-        }}
-      />
-
-      <Modal
-        open={formOpen}
-        onClose={() => {
-          setFormOpen(false);
-          setEditing(null);
-        }}
-        title={editing ? `Edit ${editing.quotationId}` : 'New Quotation'}
-        subtitle={editing ? 'Saving creates a new revision and keeps the previous history' : 'Build a professional proposal'}
-        size="xwide"
-        footer={null}
-      >
-        <QuotationForm
-          quotation={editing}
-          onSubmit={handleSubmit}
-          onCancel={() => {
-            setFormOpen(false);
-            setEditing(null);
-          }}
-        />
-      </Modal>
+        {loading && (
+          <div className="p-3" role="status">
+            Loading quotations…
+          </div>
+        )}
+        {!loading && !error && !result?.quotations.length ? (
+          <EmptyState
+            icon={<FaFileInvoiceDollar />}
+            title="No quotations found"
+            message="Create a quotation or adjust the filters."
+            action={
+              <Link className="btn btn-gold" to="/quotations/new">
+                Add Quotation
+              </Link>
+            }
+          />
+        ) : (
+          <div className="table-wrap">
+            <table className="bm-table">
+              <thead>
+                <tr>
+                  {[
+                    'Quotation Number',
+                    'Quotation Type',
+                    'Client Name',
+                    'Company',
+                    'Quotation Date',
+                    'Valid Until',
+                    'Total Amount',
+                    'Status',
+                    'Actions',
+                  ].map((label) => (
+                    <th key={label}>{label}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {result?.quotations.map((q) => (
+                  <tr key={q.id}>
+                    <td>
+                      <Link className="id-cell" to={`/quotations/${q.id}`}>
+                        {q.quotationNumber}
+                      </Link>
+                      {q.legacy && <small className="d-block text-muted">Legacy · upgrade on save</small>}
+                    </td>
+                    <td>{quotationLabel(q)}</td>
+                    <td>{q.clientSnapshot.name || 'Unassigned'}</td>
+                    <td>{q.clientSnapshot.company || '—'}</td>
+                    <td className="nowrap">{q.quotationDate}</td>
+                    <td className="nowrap">{q.validUntil}</td>
+                    <td className="nowrap">
+                      {money(q.grandTotal)}
+                      {q.quotationType === 'catalogue' && (
+                        <small className="d-block text-muted">Estimated</small>
+                      )}
+                    </td>
+                    <td>
+                      <Badge status={q.effectiveStatus} />
+                    </td>
+                    <td>
+                      <div className="quotation-actions">
+                        <Link className="btn btn-sm btn-quiet" to={`/quotations/${q.id}`}>
+                          View
+                        </Link>
+                        <Link className="btn btn-sm btn-quiet" to={`/quotations/${q.id}/edit`}>
+                          Edit
+                        </Link>
+                        <button
+                          className="btn btn-sm btn-quiet"
+                          disabled={busy}
+                          onClick={() => action(q, 'download')}
+                        >
+                          Download PDF
+                        </button>
+                        <Link className="btn btn-sm btn-quiet" to={`/quotations/${q.id}?share=1`}>
+                          Share
+                        </Link>
+                        <button
+                          className="btn btn-sm btn-quiet"
+                          disabled={busy}
+                          onClick={() => action(q, 'duplicate')}
+                        >
+                          Duplicate
+                        </button>
+                        <button
+                          className="btn btn-sm btn-quiet text-danger"
+                          disabled={busy}
+                          onClick={() => action(q, 'delete')}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {result && (
+          <div className="table-footer">
+            <span>
+              {result.total} quotations · Page {result.page} of{' '}
+              {Math.max(1, Math.ceil(result.total / result.pageSize))}
+            </span>
+            <div className="d-flex gap-2">
+              <button
+                className="btn btn-sm btn-outline-soft"
+                disabled={loading || result.page <= 1}
+                onClick={() => setFilters((f) => ({ ...f, page: result.page - 1 }))}
+              >
+                Previous
+              </button>
+              <button
+                className="btn btn-sm btn-outline-soft"
+                disabled={loading || result.page * result.pageSize >= result.total}
+                onClick={() => setFilters((f) => ({ ...f, page: result.page + 1 }))}
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
     </>
   );
 }
